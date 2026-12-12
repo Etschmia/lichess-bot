@@ -1174,6 +1174,9 @@ def pgn_game_record(li: lichess.Lichess, config: Configuration, game: model.Game
         next_lichess_node = lichess_node.next()
         if next_lichess_node:
             lichess_node = next_lichess_node
+            for lichess_comment in lichess_node.comments:
+                if lichess_comment not in current_node.comments:
+                    current_node.comments.append(lichess_comment)
             stream_clock = clock_history.get(index)
             if stream_clock is not None:
                 wtime_ms, btime_ms = stream_clock
@@ -1181,9 +1184,6 @@ def pgn_game_record(li: lichess.Lichess, config: Configuration, game: model.Game
                 current_node.set_clock(clock_ms / 1000)
             else:
                 current_node.set_clock(lichess_node.clock())
-            lichess_comment = chess.pgn.CLOCK_REGEX.sub("", lichess_node.comment).strip()
-            if lichess_comment and current_node.comment != lichess_comment:
-                current_node.comment = f"{current_node.comment} {lichess_comment}".strip()
 
         commentary = engine.comment_for_board_index(index)
         pv_node = current_node.parent.add_line(commentary["pv"]) if "pv" in commentary else current_node
