@@ -50,7 +50,44 @@ except Exception as e:
     || log "FEHLER beim Mail-Versand."
 }
 
+# Python-Abhängigkeiten im venv nachziehen, wenn requirements.txt sich seit
+# Sync-Start geändert hat (z. B. Upstream-Bump chess 1.x → 2.x). Ohne das
+# startet der Bot nach dem Merge mit neuem Code auf alten Paketen.
+update_deps_if_needed() {
+    if git diff --quiet "$START_HEAD" HEAD -- requirements.txt; then
+        log "requirements.txt unverändert — venv bleibt."
+        return 0
+    fi
+    log "requirements.txt geändert — aktualisiere venv:"
+    git diff "$START_HEAD" HEAD -- requirements.txt | grep '^[-+][^-+]' >> "$LOGFILE"
+    if "$REPO/venv/bin/pip" install -q -r "$REPO/requirements.txt" >> "$LOGFILE" 2>&1 \
+        && "$REPO/venv/bin/python" -c "import sys; sys.path.insert(0, '$REPO'); import lib.lichess_bot" >> "$LOGFILE" 2>&1; then
+        log "venv aktualisiert, Import-Check ok."
+        return 0
+    fi
+    log "FEHLER: venv-Update oder Import-Check gescheitert — kein Neustart."
+    BODY=$(mktemp)
+    {
+        echo "Upstream-Sync für lichess-bot: Merge und Push ok, aber das venv-Update ist gescheitert."
+        echo "Der Bot wurde NICHT neu gestartet und läuft noch mit dem alten Code im Speicher."
+        echo
+        echo "Änderung in requirements.txt:"
+        git diff "$START_HEAD" HEAD -- requirements.txt
+        echo
+        echo "Manuell lösen:"
+        echo "  cd $REPO"
+        echo "  venv/bin/pip install -r requirements.txt"
+        echo "  sudo systemctl restart $SERVICE"
+        echo
+        echo "Details: $LOGFILE"
+    } > "$BODY"
+    send_conflict_mail "ToDo: lichess-bot venv-Update nach Upstream-Sync gescheitert" "$BODY"
+    rm -f "$BODY"
+    return 1
+}
+
 restart_bot_gracefully() {
+    update_deps_if_needed || exit 1
     TOKEN=$("$REPO/venv/bin/python" -c "import yaml; print(yaml.safe_load(open('config.yml'))['token'])")
     while true; do
         PLAYING=$(curl -sf -H "Authorization: Bearer $TOKEN" \
@@ -157,6 +194,7 @@ Manuell lösen:
   git add <datei>
   git commit
   git push origin master
+  venv/bin/pip install -r requirements.txt   # falls requirements.txt geändert
   sudo systemctl restart $SERVICE
 EOF
 
